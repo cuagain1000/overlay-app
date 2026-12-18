@@ -4,7 +4,9 @@ on:
     types: [labeled]
 jobs:
   work:
-    if: github.event.label.name == 'agent'
+    # Public repo: the issue text becomes the agent's instructions, so only run for
+    # issues the repo owner opened. The task form adds this label for anyone.
+    if: github.event.label.name == 'agent' && github.event.issue.user.login == github.repository_owner
     runs-on: ubuntu-latest
     permissions:
       contents: write
