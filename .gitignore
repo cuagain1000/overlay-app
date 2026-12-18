@@ -168,3 +168,8 @@ target
 # Playwright
 test-results/
 playwright-report/
+
+# Cloudflare / Vercel
+.open-next
+.wrangler
+.vercel
