@@ -1,0 +1,26 @@
+name: Task
+description: One small shippable unit of work
+labels: ["agent"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: One sentence. What can a user do after this ships?
+      placeholder: A customer can log in and see their licence key and device count.
+    validations: { required: true }
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: A checklist a test can assert.
+      value: |
+        - [ ] 
+        - [ ] 
+    validations: { required: true }
+  - type: dropdown
+    id: size
+    attributes:
+      label: Size
+      options: ["S (1 PR)", "M (2-3 PRs)", "L (needs a spec first)"]
+    validations: { required: true }
