@@ -2,6 +2,10 @@ name: Deploy
 on:
   push: { branches: [main] }
   workflow_dispatch:
+# One deploy at a time, so an older build can never finish last and replace a newer one.
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -14,6 +18,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter web exec opennextjs-cloudflare build
         env:
+          NEXT_PUBLIC_SITE_URL: ${{ secrets.NEXT_PUBLIC_SITE_URL }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
       - uses: cloudflare/wrangler-action@v3

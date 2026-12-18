@@ -1,7 +1,7 @@
 # AGENTS.md — operating contract
 
 ## Product
-AI answer overlay. Web: Next.js 15 app router in `web/`. Desktop: Tauri 2 in `desktop/`.
+AI answer overlay. Web: Next.js 16 app router in `web/`. Desktop: Tauri 2 in `desktop/`.
 DB: Supabase. Payments: Stripe. Deploy: Cloudflare Workers.
 Hosting and CI are free tier — never introduce a paid service or a paid dependency.
 
