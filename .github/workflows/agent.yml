@@ -1,0 +1,52 @@
+name: Agent
+on:
+  issues:
+    types: [labeled]
+jobs:
+  work:
+    if: github.event.label.name == 'agent'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: pnpm/action-setup@v4
+        with: { version: 9 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: npm install -g @google/gemini-cli
+      - name: Build the brief
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NUM: ${{ github.event.issue.number }}
+        run: |
+          gh issue view "$NUM" --json title,body --jq '.title + "\n\n" + .body' > /tmp/task.md
+          {
+            echo "Repo: $GITHUB_REPOSITORY"
+            echo "Read AGENTS.md first and obey every rule in it."
+            echo "Implement exactly this task, nothing more:"
+            cat /tmp/task.md
+            echo
+            echo "Then run: pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test"
+            echo "Fix everything until all pass. Never skip, disable, or delete a test."
+          } > /tmp/prompt.txt
+      - name: Run agent
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: gemini --yolo -p "$(cat /tmp/prompt.txt)"
+      - name: Open PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NUM: ${{ github.event.issue.number }}
+        run: |
+          BR="agent/issue-$NUM-$(date +%s)"
+          git checkout -b "$BR"
+          git add -A
+          git -c user.name="agent" -c user.email="agent@users.noreply.github.com" \
+            commit -m "feat: resolve #$NUM" || { echo "no changes"; exit 0; }
+          git push -u origin "$BR"
+          gh pr create --fill --base main --head "$BR" \
+            --body "Closes #$NUM. Automated change under AGENTS.md constraints."
