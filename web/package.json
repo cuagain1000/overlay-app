@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test": "playwright test --passWithNoTests"
+    "test": "playwright test --pass-with-no-tests"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
