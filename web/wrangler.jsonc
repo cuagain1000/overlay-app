@@ -4,6 +4,11 @@
   "compatibility_date": "2025-03-01",
   "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
   "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  // Tries per visitor per minute, checked in lib/rate-limit.ts.
+  "ratelimits": [
+    { "name": "CHECKOUT_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
+    { "name": "WELCOME_LIMITER", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } }
+  ],
   // Visitors no longer see raw errors, so keep them here. Requests are not logged: they
   // hold visitors' IP addresses, and a /welcome address reveals a licence key.
   "observability": { "logs": { "enabled": true, "invocation_logs": false } }
