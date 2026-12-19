@@ -1,0 +1,42 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { getStripe } from "@/lib/stripe";
+
+export const dynamic = "force-dynamic";
+
+const Body = z.object({ email: z.string().email().optional() });
+
+export async function POST(req: Request) {
+  const parsed = Body.safeParse(await req.json().catch(() => ({})));
+  if (!parsed.success) {
+    return NextResponse.json({ error: "invalid body" }, { status: 400 });
+  }
+
+  const site = process.env.NEXT_PUBLIC_SITE_URL;
+  const price = process.env.STRIPE_PRICE_ID_MONTHLY;
+  if (!site || !price) {
+    return NextResponse.json(
+      { error: "checkout not configured" },
+      { status: 500 }
+    );
+  }
+
+  try {
+    const session = await getStripe().checkout.sessions.create({
+      mode: "subscription",
+      customer_email: parsed.data.email,
+      line_items: [{ price, quantity: 1 }],
+      success_url: `${site}/welcome?session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${site}/pricing`,
+      allow_promotion_codes: true,
+      metadata: { plan: "monthly" },
+      subscription_data: { metadata: { plan: "monthly" } },
+    });
+    return NextResponse.json({ url: session.url });
+  } catch (err) {
+    return NextResponse.json(
+      { error: (err as Error).message },
+      { status: 502 }
+    );
+  }
+}
