@@ -2,7 +2,7 @@
   "name": "overlay-app",
   "main": ".open-next/worker.js",
   "compatibility_date": "2025-03-01",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
   "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
   // Visitors no longer see raw errors, so keep them here. Requests are not logged: they
   // hold visitors' IP addresses, and a /welcome address reveals a licence key.
