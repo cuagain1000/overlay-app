@@ -60,3 +60,15 @@ export async function ensureLicenseFromSession(
   if (error) throw new Error(`licence upsert failed: ${error.message}`);
   return data as LicenseRow;
 }
+
+// Stripe can deliver events late or out of order, so this copies the subscription's
+// current state instead of trusting the snapshot inside the event.
+// Throws on failure so the event is retried instead of being lost.
+export async function syncSubscription(subscriptionId: string): Promise<void> {
+  const sub = await getStripe().subscriptions.retrieve(subscriptionId);
+  const { error } = await adminDb()
+    .from("licenses")
+    .update({ status: sub.status, current_period_end: periodEndIso(sub) })
+    .eq("stripe_subscription_id", sub.id);
+  if (error) throw new Error(`licence update failed: ${error.message}`);
+}

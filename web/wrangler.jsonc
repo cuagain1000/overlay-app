@@ -3,5 +3,8 @@
   "main": ".open-next/worker.js",
   "compatibility_date": "2025-03-01",
   "compatibility_flags": ["nodejs_compat"],
-  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" }
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  // Visitors no longer see raw errors, so keep them here. Requests are not logged: they
+  // hold visitors' IP addresses, and a /welcome address reveals a licence key.
+  "observability": { "logs": { "enabled": true, "invocation_logs": false } }
 }
