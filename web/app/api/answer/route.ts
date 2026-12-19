@@ -52,7 +52,8 @@ export async function POST(req: Request) {
   }
 }
 
-// Sends {t: text} for each piece, {e: message} if it fails, then {done: true, ...}.
+// Sends {t: text} for each piece, {e: message} if it fails, then {done: true, ...}, where
+// `cut` means the answer is incomplete, usually because it reached the length limit.
 function answerStream(gone: AbortSignal, licenseId: string, question: Question, remaining: number) {
   // Set once the customer leaves. Cloudflare reports that on the request (the
   // enable_request_signal flag in wrangler.jsonc), Node by cancelling the stream.
@@ -86,6 +87,11 @@ function answerStream(gone: AbortSignal, licenseId: string, question: Question, 
         if ("text" in piece) {
           firstTokenMs ??= Date.now() - startedAt;
           send({ t: piece.text });
+        } else if ("finish" in piece) {
+          if (piece.finish !== "STOP") {
+            status = "cut";
+            error = piece.finish;
+          }
         } else {
           tokens = piece;
         }
@@ -102,7 +108,7 @@ function answerStream(gone: AbortSignal, licenseId: string, question: Question, 
     }
 
     const ms = Date.now() - startedAt;
-    send({ done: true, ms, ttft: firstTokenMs, remaining });
+    send({ done: true, cut: status === "cut", ms, ttft: firstTokenMs, remaining });
     await recordAnswer({
       license_id: licenseId,
       model: geminiModel(),

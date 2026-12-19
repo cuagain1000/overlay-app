@@ -16,7 +16,7 @@ const SYSTEM: Record<Mode, string> = {
 };
 
 export type Question = { mode: Mode; text?: string; image?: string; mimeType: string };
-export type Piece = { text: string } | { inputTokens: number; outputTokens: number };
+export type Piece = { text: string } | { inputTokens: number; outputTokens: number } | { finish: string };
 
 // The parts of Google's stream messages that are used here.
 type Message = {
@@ -26,7 +26,8 @@ type Message = {
   usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number };
 };
 
-// Yields the answer piece by piece, with running token totals in between.
+// Yields the answer piece by piece, with running token totals in between, then why Google
+// stopped: "STOP" for a whole answer, anything else (like "MAX_TOKENS") for part of one.
 // Throws if Google fails or sends no text, and stops Google when `signal` aborts.
 export async function* streamAnswer(q: Question, signal: AbortSignal): AsyncGenerator<Piece> {
   const key = process.env.GEMINI_API_KEY;
@@ -93,4 +94,5 @@ export async function* streamAnswer(q: Question, signal: AbortSignal): AsyncGene
     await reader.cancel().catch(() => {});
   }
   if (!answered) throw new Error(`no text: ${reason}`);
+  yield { finish: reason };
 }

@@ -20,10 +20,11 @@ const ask = (body: unknown = { text: "hi" }, key: string | null = KEY, signal?: 
   );
 
 // One message of Google's stream. Real ones end in CRLF, which some parsers miss.
-const chunk = (text: string, newline = "\r\n") =>
+// Only the last one carries a finish reason.
+const chunk = (text: string, newline = "\r\n", finishReason?: string) =>
   "data: " +
   JSON.stringify({
-    candidates: [{ content: { parts: [{ text }] } }],
+    candidates: [{ content: { parts: [{ text }] }, finishReason }],
     usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 200, thoughtsTokenCount: 300 },
   }) +
   newline +
@@ -31,7 +32,7 @@ const chunk = (text: string, newline = "\r\n") =>
 
 const active = { id: "lic_1", status: "active", current_period_end: null };
 type World = { licence?: object | null; used?: number; google?: () => { status?: number; body?: BodyInit } };
-const world = ({ licence = active, used = 1, google = () => ({ body: chunk("Hello ") + chunk("world") }) }: World = {}) =>
+const world = ({ licence = active, used = 1, google = () => ({ body: chunk("Hello ") + chunk("world", "\r\n", "STOP") }) }: World = {}) =>
   (c: Call) => {
     if (c.url.includes("googleapis.com")) return google();
     if (c.url.includes("/licenses")) return { json: licence ? [licence] : [] };
@@ -90,14 +91,14 @@ test("the daily limit stops the request before it costs anything", async () => {
 
 for (const [name, newline] of [["CRLF", "\r\n"], ["LF", "\n"]]) {
   test(`streams the answer and saves its cost when Google sends ${name}`, async () => {
-    const google = () => ({ body: chunk("Hello ", newline) + chunk("wörld", newline) });
+    const google = () => ({ body: chunk("Hello ", newline) + chunk("wörld", newline, "STOP") });
     const net = fakeFetch(world({ google, used: 480 }));
     const res = await ask();
     const body = frames(await res.text().finally(net.restore));
     expect(res.status).toBe(200);
     expect(res.headers.get("x-quota-warning")).toBe("low");
     expect(body.map((f) => f.t ?? "").join("")).toBe("Hello wörld");
-    expect(body.at(-1)).toMatchObject({ done: true, remaining: 20 });
+    expect(body.at(-1)).toMatchObject({ done: true, cut: false, remaining: 20 });
 
     // 1000 in at $0.30 per million, 200 + 300 thinking out at $2.50 per million.
     const cost = 0.00155;
@@ -106,6 +107,19 @@ for (const [name, newline] of [["CRLF", "\r\n"], ["LF", "\n"]]) {
     ]);
     const usage = net.calls.find((c) => c.url.includes("/rpc/add_usage"))!;
     expect(JSON.parse(usage.body)).toEqual({ p_license: "lic_1", p_in: 1000, p_out: 500, p_cost: cost });
+  });
+}
+
+for (const [name, finish, error] of [
+  ["reaches the length limit", "MAX_TOKENS", "MAX_TOKENS"],
+  ["ends without a finish reason", undefined, "unknown"],
+]) {
+  test(`an answer that ${name} is marked as cut off`, async () => {
+    const net = fakeFetch(world({ google: () => ({ body: chunk("def insert(", "\r\n", finish) }) }));
+    const body = frames(await (await ask()).text().finally(net.restore));
+    expect(body[0]).toEqual({ t: "def insert(" });
+    expect(body.at(-1)).toMatchObject({ done: true, cut: true });
+    expect(saved(net.calls)[0]).toMatchObject({ status: "cut", error, output_tokens: 500 });
   });
 }
 
