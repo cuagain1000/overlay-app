@@ -1,51 +1,77 @@
-import { useState } from "react";
-import reactLogo from "./assets/react.svg";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import "./App.css";
 
-function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
+// Matches Status in src-tauri/src/session.rs.
+type Status =
+  | { state: "ready"; used: number; seats: number }
+  | { state: "needsKey"; message: string | null }
+  | { state: "problem"; message: string };
 
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
+function App() {
+  const [status, setStatus] = useState<Status | null>(null); // null while waiting
+  const [key, setKey] = useState("");
+
+  function ask(command: "status" | "activate" | "deactivate", args?: { key: string }) {
+    setStatus(null);
+    invoke<Status>(command, args).then(
+      (next) => {
+        if (next.state === "ready") setKey(""); // so removing the computer doesn't show it again
+        setStatus(next);
+      },
+      (err) => setStatus({ state: "problem", message: String(err) })
+    );
+  }
+  useEffect(() => ask("status"), []);
+
+  if (!status) return <main>One moment…</main>;
+
+  if (status.state === "ready") {
+    return (
+      <main>
+        <h1>This computer is activated</h1>
+        <p>
+          {status.used} of {status.seats} computers used on this licence.
+        </p>
+        <p className="hint">You can close this window. The app stays in the {trayName}.</p>
+        <button className="quiet" onClick={() => ask("deactivate")}>
+          Remove this computer
+        </button>
+      </main>
+    );
+  }
+
+  if (status.state === "problem") {
+    return (
+      <main>
+        <h1>Something went wrong</h1>
+        <p role="alert">{status.message}</p>
+        <button onClick={() => ask("status")}>Try again</button>
+        <button className="quiet" onClick={() => setStatus({ state: "needsKey", message: null })}>
+          Enter a licence key
+        </button>
+      </main>
+    );
   }
 
   return (
-    <main className="container">
-      <h1>Welcome to Tauri + React</h1>
-
-      <div className="row">
-        <a href="https://vite.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
-      </div>
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
-
+    <main>
+      <h1>Activate this computer</h1>
       <form
-        className="row"
         onSubmit={(e) => {
           e.preventDefault();
-          greet();
+          ask("activate", { key });
         }}
       >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
-        />
-        <button type="submit">Greet</button>
+        <label htmlFor="key">Licence key</label>
+        <input id="key" value={key} onChange={(e) => setKey(e.target.value)} autoFocus spellCheck={false} autoComplete="off" />
+        {status.message && <p role="alert">{status.message}</p>}
+        <button disabled={!key.trim()}>Activate</button>
       </form>
-      <p>{greetMsg}</p>
     </main>
   );
 }
+
+const trayName = navigator.userAgent.includes("Mac") ? "menu bar" : "system tray";
 
 export default App;
