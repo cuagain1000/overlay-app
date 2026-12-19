@@ -1,9 +1,9 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { z } from "zod";
 import { geminiModel, MODES, type Question, streamAnswer } from "@/lib/ai/gemini";
-import { authenticateRequest } from "@/lib/answer/auth";
 import { costUsd } from "@/lib/answer/pricing";
 import { type AnswerRow, consumeQuota, DAILY_CAP, recordAnswer } from "@/lib/answer/quota";
+import { type Device, findDevice } from "@/lib/device/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -25,20 +25,22 @@ const refuse = (status: number, error: string, headers?: HeadersInit) =>
 
 export async function POST(req: Request) {
   try {
-    const auth = await authenticateRequest(req);
-    if ("code" in auth) return refuse(auth.code, auth.message);
+    // A licence key is not accepted here, or one key would work on any number of computers.
+    const token = req.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
+    const device = await findDevice(token, "access");
+    if ("code" in device) return refuse(device.code, device.message);
 
     const body = Body.safeParse(await req.json().catch(() => null));
     if (!body.success) return refuse(400, body.error.issues[0].message);
 
-    const remaining = await consumeQuota(auth.licenseId);
+    const remaining = await consumeQuota(device.licenseId);
     if (remaining < 0) {
       // The count starts again at midnight UTC.
       const wait = 86_400 - (Math.floor(Date.now() / 1000) % 86_400);
       return refuse(402, `daily limit of ${DAILY_CAP} answers reached`, { "retry-after": String(wait) });
     }
 
-    return new Response(answerStream(req.signal, auth.licenseId, body.data, remaining), {
+    return new Response(answerStream(req.signal, device, body.data, remaining), {
       headers: {
         "content-type": "text/event-stream; charset=utf-8",
         "cache-control": "no-store, no-transform",
@@ -54,7 +56,7 @@ export async function POST(req: Request) {
 
 // Sends {t: text} for each piece, {e: message} if it fails, then {done: true, ...}, where
 // `cut` means the answer is incomplete, usually because it reached the length limit.
-function answerStream(gone: AbortSignal, licenseId: string, question: Question, remaining: number) {
+function answerStream(gone: AbortSignal, device: Device, question: Question, remaining: number) {
   // Set once the customer leaves. Cloudflare reports that on the request (the
   // enable_request_signal flag in wrangler.jsonc), Node by cancelling the stream.
   const left = new AbortController();
@@ -110,7 +112,8 @@ function answerStream(gone: AbortSignal, licenseId: string, question: Question, 
     const ms = Date.now() - startedAt;
     send({ done: true, cut: status === "cut", ms, ttft: firstTokenMs, remaining });
     await recordAnswer({
-      license_id: licenseId,
+      license_id: device.licenseId,
+      device_id: device.id,
       model: geminiModel(),
       mode: question.mode,
       status,

@@ -14,6 +14,7 @@ export async function consumeQuota(licenseId: string): Promise<number> {
 
 export type AnswerRow = {
   license_id: string;
+  device_id: string;
   model: string;
   mode: string;
   status: "ok" | "cut" | "error" | "stopped";
