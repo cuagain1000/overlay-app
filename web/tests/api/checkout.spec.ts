@@ -30,3 +30,10 @@ test("returns the Stripe checkout address", async () => {
     "success_url=https://site.test/welcome?session_id={CHECKOUT_SESSION_ID}"
   );
 });
+
+test("a Stripe error is not shown to the visitor", async () => {
+  const net = fakeFetch(() => ({ status: 400, json: { error: { message: "No such price: price_fake" } } }));
+  const res = await post("{}").finally(net.restore);
+  expect(res.status).toBe(502);
+  expect(await res.text()).not.toContain("price_fake");
+});

@@ -1,21 +1,9 @@
 import Stripe from "stripe";
 import { getStripe } from "@/lib/stripe";
 import { adminDb } from "@/lib/admin-db";
-import { ensureLicenseFromSession, periodEndIso } from "@/lib/licensing";
+import { ensureLicenseFromSession, syncSubscription } from "@/lib/licensing";
 
 export const dynamic = "force-dynamic";
-
-// Throws on failure so the event is retried instead of being lost.
-async function updateLicence(
-  subscriptionId: string,
-  patch: Record<string, unknown>
-) {
-  const { error } = await adminDb()
-    .from("licenses")
-    .update(patch)
-    .eq("stripe_subscription_id", subscriptionId);
-  if (error) throw new Error(`licence update failed: ${error.message}`);
-}
 
 export async function POST(req: Request) {
   const sig = req.headers.get("stripe-signature");
@@ -44,16 +32,12 @@ export async function POST(req: Request) {
 
   const db = adminDb();
 
-  // Idempotency: the primary key rejects replays. A duplicate (23505) is success;
-  // any other error is a real failure, so Stripe must retry.
-  const { error: dupErr } = await db
-    .from("stripe_events")
-    .insert({ id: event.id, type: event.type });
-  if (dupErr?.code === "23505") {
-    return new Response("ok (duplicate)", { status: 200 });
+  const seen = await db.from("stripe_events").select("id").eq("id", event.id);
+  if (seen.error) {
+    return new Response(`database error: ${seen.error.message}`, { status: 500 });
   }
-  if (dupErr) {
-    return new Response(`database error: ${dupErr.message}`, { status: 500 });
+  if (seen.data.length > 0) {
+    return new Response("ok (duplicate)", { status: 200 });
   }
 
   try {
@@ -65,18 +49,10 @@ export async function POST(req: Request) {
       }
 
       case "customer.subscription.created":
-      case "customer.subscription.updated": {
-        const sub = event.data.object as Stripe.Subscription;
-        const patch: Record<string, unknown> = { status: sub.status };
-        const end = periodEndIso(sub);
-        if (end) patch.current_period_end = end;
-        await updateLicence(sub.id, patch);
-        break;
-      }
-
+      case "customer.subscription.updated":
       case "customer.subscription.deleted": {
         const sub = event.data.object as Stripe.Subscription;
-        await updateLicence(sub.id, { status: "canceled" });
+        await syncSubscription(sub.id);
         break;
       }
 
@@ -88,16 +64,25 @@ export async function POST(req: Request) {
           (inv as unknown as { subscription?: string | { id: string } })
             .subscription;
         const subId = typeof raw === "string" ? raw : raw?.id;
-        if (subId) await updateLicence(subId, { status: "past_due" });
+        if (subId) await syncSubscription(subId);
         break;
       }
     }
   } catch (err) {
-    // Clear the marker so Stripe's retry can reprocess this event.
-    await db.from("stripe_events").delete().eq("id", event.id);
+    console.error(err);
     return new Response(`handler error: ${(err as Error).message}`, {
       status: 500,
     });
+  }
+
+  // Recorded last, so an event interrupted halfway is redone when Stripe retries.
+  // Redoing finished work is harmless: it copies Stripe's current state again.
+  const { error } = await db
+    .from("stripe_events")
+    .insert({ id: event.id, type: event.type });
+  // 23505: the same event finished in parallel, so it is already recorded.
+  if (error && error.code !== "23505") {
+    return new Response(`database error: ${error.message}`, { status: 500 });
   }
 
   return new Response("ok", { status: 200 });

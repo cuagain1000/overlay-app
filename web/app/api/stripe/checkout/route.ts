@@ -34,8 +34,9 @@ export async function POST(req: Request) {
     });
     return NextResponse.json({ url: session.url });
   } catch (err) {
+    console.error(err);
     return NextResponse.json(
-      { error: (err as Error).message },
+      { error: "Checkout isn't available right now. Please try again." },
       { status: 502 }
     );
   }
