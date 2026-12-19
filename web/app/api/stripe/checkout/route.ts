@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { tooMany } from "@/lib/rate-limit";
 import { getStripe } from "@/lib/stripe";
 
 export const dynamic = "force-dynamic";
@@ -7,6 +8,10 @@ export const dynamic = "force-dynamic";
 const Body = z.object({ email: z.string().email().optional() });
 
 export async function POST(req: Request) {
+  if (await tooMany("CHECKOUT_LIMITER", req.headers)) {
+    return NextResponse.json({ error: "Too many tries. Please wait a minute." }, { status: 429 });
+  }
+
   const parsed = Body.safeParse(await req.json().catch(() => ({})));
   if (!parsed.success) {
     return NextResponse.json({ error: "invalid body" }, { status: 400 });

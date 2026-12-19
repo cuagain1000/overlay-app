@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ensureLicenseFromSession } from "@/lib/licensing";
+import { tooMany } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +20,15 @@ export default async function Welcome({ searchParams }: Params) {
         <h1>Missing checkout session</h1>
         <p>Open this page from the link Stripe gave you after paying.</p>
         <Link href="/pricing">Back to pricing</Link>
+      </main>
+    );
+  }
+
+  if (await tooMany("WELCOME_LIMITER")) {
+    return (
+      <main style={{ padding: 40, fontFamily: "ui-monospace, monospace" }}>
+        <h1>Too many tries</h1>
+        <p>Please wait a minute, then refresh. Your licence is safe.</p>
       </main>
     );
   }
