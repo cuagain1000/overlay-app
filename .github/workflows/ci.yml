@@ -19,3 +19,16 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+
+  # Linux would not do: the password store and the tray are different code on each system.
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix: { os: [macos-latest, windows-latest] }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      # Tauri wants this folder to exist; the tests don't need the built window in it.
+      - run: mkdir desktop/dist
+      - run: cargo test --locked
+        working-directory: desktop/src-tauri
