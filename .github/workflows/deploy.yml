@@ -27,3 +27,12 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: web
           command: deploy
+          # Copied to the Worker on every deploy: the site reads these at runtime.
+          secrets: |
+            STRIPE_SECRET_KEY
+            STRIPE_PRICE_ID_MONTHLY
+            SUPABASE_SERVICE_ROLE_KEY
+        env:
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+          STRIPE_PRICE_ID_MONTHLY: ${{ secrets.STRIPE_PRICE_ID_MONTHLY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
