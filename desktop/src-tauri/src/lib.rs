@@ -71,6 +71,3 @@ pub fn run() {
             }
         });
 }
-
-#[cfg(windows)]
-const PLANTED: u32 = "not a number";
