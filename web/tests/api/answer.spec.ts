@@ -8,14 +8,14 @@ test.beforeEach(() => {
   process.env.SUPABASE_SERVICE_ROLE_KEY = "fake";
 });
 
-const KEY = "0123456789abcdef01234567";
-const ask = (body: unknown = { text: "hi" }, key: string | null = KEY, signal?: AbortSignal) =>
+const TOKEN = `dv1_${"a".repeat(64)}`;
+const ask = (body: unknown = { text: "hi" }, token: string | null = TOKEN, signal?: AbortSignal) =>
   POST(
     new Request("http://test/api/answer", {
       method: "POST",
       signal,
       body: JSON.stringify(body),
-      headers: key === null ? {} : { "x-licence-key": key },
+      headers: token === null ? {} : { authorization: `Bearer ${token}` },
     })
   );
 
@@ -30,12 +30,14 @@ const chunk = (text: string, newline = "\r\n", finishReason?: string) =>
   newline +
   newline;
 
-const active = { id: "lic_1", status: "active", current_period_end: null };
-type World = { licence?: object | null; used?: number; google?: () => { status?: number; body?: BodyInit } };
-const world = ({ licence = active, used = 1, google = () => ({ body: chunk("Hello ") + chunk("world", "\r\n", "STOP") }) }: World = {}) =>
+const active = { id: "lic_1", status: "active", seats: 2, current_period_end: null, devices: [{ revoked_at: null }] };
+const SOON = "2099-01-01T00:00:00Z";
+type World = { licence?: object; device?: object; expires_at?: string; used?: number; google?: () => { status?: number; body?: BodyInit } };
+const world = ({ licence = active, device = {}, expires_at = SOON, used = 1, google = () => ({ body: chunk("Hello ") + chunk("world", "\r\n", "STOP") }) }: World = {}) =>
   (c: Call) => {
     if (c.url.includes("googleapis.com")) return google();
-    if (c.url.includes("/licenses")) return { json: licence ? [licence] : [] };
+    if (c.url.includes("/device_tokens"))
+      return { json: [{ expires_at, devices: { id: "dev_1", revoked_at: null, licenses: licence, ...device } }] };
     if (c.url.includes("/rpc/consume_quota")) return { json: used };
     return { status: 201 };
   };
@@ -46,29 +48,30 @@ const askedGoogle = (calls: Call[]) => calls.some((c) => c.url.includes("googlea
 const frames = (body: string) =>
   body.split("\n\n").filter(Boolean).map((f) => JSON.parse(f.replace("data: ", "")));
 
-for (const [name, key] of [["no key", null], ["a malformed key", "nope"]] as const) {
+for (const [name, token] of [["no token", null], ["a licence key alone", "0123456789abcdef01234567"], ["a refresh token", `rf1_${"a".repeat(64)}`]] as const) {
   test(`${name} is refused without touching the database`, async () => {
     const net = fakeFetch(world());
-    const res = await ask(undefined, key).finally(net.restore);
+    const res = await ask(undefined, token).finally(net.restore);
     expect(res.status).toBe(401);
     expect(net.calls).toHaveLength(0);
   });
 }
 
-for (const [name, licence] of [
-  ["an unknown key", null],
-  ["a canceled licence", { ...active, status: "canceled" }],
-  ["a licence whose paid period ended a week ago", { ...active, current_period_end: new Date(Date.now() - 7 * 864e5).toISOString() }],
+for (const [name, status, w] of [
+  ["an expired token", 401, { expires_at: "2026-01-01T00:00:00Z" }],
+  ["a blocked computer", 403, { device: { revoked_at: "2026-01-01T00:00:00Z" } }],
+  ["a canceled licence", 403, { licence: { ...active, status: "canceled" } }],
+  ["a licence whose paid period ended a week ago", 403, { licence: { ...active, current_period_end: new Date(Date.now() - 7 * 864e5).toISOString() } }],
 ] as const) {
   test(`${name} is refused before the question reaches Google`, async () => {
-    const net = fakeFetch(world({ licence }));
+    const net = fakeFetch(world(w));
     const res = await ask().finally(net.restore);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(status);
     expect(askedGoogle(net.calls)).toBe(false);
   });
 }
 
-test("a database outage is not blamed on the customer's key", async () => {
+test("a database outage is not blamed on the customer", async () => {
   const net = fakeFetch(() => ({ status: 400, json: { code: "XX000", message: "db exploded" } }));
   const res = await ask().finally(net.restore);
   expect(res.status).toBe(503);
@@ -103,7 +106,7 @@ for (const [name, newline] of [["CRLF", "\r\n"], ["LF", "\n"]]) {
     // 1000 in at $0.30 per million, 200 + 300 thinking out at $2.50 per million.
     const cost = 0.00155;
     expect(saved(net.calls)).toEqual([
-      expect.objectContaining({ license_id: "lic_1", status: "ok", input_tokens: 1000, output_tokens: 500, cost_usd: cost }),
+      expect.objectContaining({ license_id: "lic_1", device_id: "dev_1", status: "ok", input_tokens: 1000, output_tokens: 500, cost_usd: cost }),
     ]);
     const usage = net.calls.find((c) => c.url.includes("/rpc/add_usage"))!;
     expect(JSON.parse(usage.body)).toEqual({ p_license: "lic_1", p_in: 1000, p_out: 500, p_cost: cost });
