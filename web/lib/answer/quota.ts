@@ -16,7 +16,7 @@ export type AnswerRow = {
   license_id: string;
   model: string;
   mode: string;
-  status: "ok" | "error" | "stopped";
+  status: "ok" | "cut" | "error" | "stopped";
   error: string | null;
   latency_ms: number;
   first_token_ms: number | null;
