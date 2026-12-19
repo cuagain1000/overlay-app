@@ -1,5 +1,5 @@
 export type Call = { method: string; url: string; body: string };
-type Reply = { status?: number; json?: unknown };
+type Reply = { status?: number; json?: unknown; body?: BodyInit };
 
 // The Stripe client keeps whichever fetch existed when it was created, so one wrapper
 // is installed for the whole run and the current test's fake is swapped in behind it.
@@ -17,8 +17,8 @@ export function fakeFetch(reply: (call: Call) => Reply | undefined) {
       body: String(init?.body ?? ""),
     };
     calls.push(call);
-    const { status = 200, json } = reply(call) ?? {};
-    return new Response(json === undefined ? null : JSON.stringify(json), {
+    const { status = 200, json, body } = reply(call) ?? {};
+    return new Response(body ?? (json === undefined ? null : JSON.stringify(json)), {
       status,
       headers: { "content-type": "application/json" },
     });

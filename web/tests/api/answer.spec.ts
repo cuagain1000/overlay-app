@@ -1,0 +1,159 @@
+import { expect, test } from "@playwright/test";
+import { type Call, fakeFetch } from "./fake-fetch";
+import { POST } from "@/app/api/answer/route";
+
+test.beforeEach(() => {
+  process.env.GEMINI_API_KEY = "fake";
+  process.env.NEXT_PUBLIC_SUPABASE_URL = "https://db.test";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "fake";
+});
+
+const KEY = "0123456789abcdef01234567";
+const ask = (body: unknown = { text: "hi" }, key: string | null = KEY, signal?: AbortSignal) =>
+  POST(
+    new Request("http://test/api/answer", {
+      method: "POST",
+      signal,
+      body: JSON.stringify(body),
+      headers: key === null ? {} : { "x-licence-key": key },
+    })
+  );
+
+// One message of Google's stream. Real ones end in CRLF, which some parsers miss.
+const chunk = (text: string, newline = "\r\n") =>
+  "data: " +
+  JSON.stringify({
+    candidates: [{ content: { parts: [{ text }] } }],
+    usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 200, thoughtsTokenCount: 300 },
+  }) +
+  newline +
+  newline;
+
+const active = { id: "lic_1", status: "active", current_period_end: null };
+type World = { licence?: object | null; used?: number; google?: () => { status?: number; body?: BodyInit } };
+const world = ({ licence = active, used = 1, google = () => ({ body: chunk("Hello ") + chunk("world") }) }: World = {}) =>
+  (c: Call) => {
+    if (c.url.includes("googleapis.com")) return google();
+    if (c.url.includes("/licenses")) return { json: licence ? [licence] : [] };
+    if (c.url.includes("/rpc/consume_quota")) return { json: used };
+    return { status: 201 };
+  };
+
+const saved = (calls: Call[]) =>
+  calls.filter((c) => c.method === "POST" && c.url.endsWith("/rest/v1/answers")).map((c) => JSON.parse(c.body));
+const askedGoogle = (calls: Call[]) => calls.some((c) => c.url.includes("googleapis.com"));
+const frames = (body: string) =>
+  body.split("\n\n").filter(Boolean).map((f) => JSON.parse(f.replace("data: ", "")));
+
+for (const [name, key] of [["no key", null], ["a malformed key", "nope"]] as const) {
+  test(`${name} is refused without touching the database`, async () => {
+    const net = fakeFetch(world());
+    const res = await ask(undefined, key).finally(net.restore);
+    expect(res.status).toBe(401);
+    expect(net.calls).toHaveLength(0);
+  });
+}
+
+for (const [name, licence] of [
+  ["an unknown key", null],
+  ["a canceled licence", { ...active, status: "canceled" }],
+  ["a licence whose paid period ended a week ago", { ...active, current_period_end: new Date(Date.now() - 7 * 864e5).toISOString() }],
+] as const) {
+  test(`${name} is refused before the question reaches Google`, async () => {
+    const net = fakeFetch(world({ licence }));
+    const res = await ask().finally(net.restore);
+    expect(res.status).toBe(403);
+    expect(askedGoogle(net.calls)).toBe(false);
+  });
+}
+
+test("a database outage is not blamed on the customer's key", async () => {
+  const net = fakeFetch(() => ({ status: 400, json: { code: "XX000", message: "db exploded" } }));
+  const res = await ask().finally(net.restore);
+  expect(res.status).toBe(503);
+  expect(await res.text()).not.toContain("exploded");
+});
+
+test("an empty question is refused and not counted", async () => {
+  const net = fakeFetch(world());
+  const res = await ask({}).finally(net.restore);
+  expect(res.status).toBe(400);
+  expect(net.calls.some((c) => c.url.includes("/rpc/"))).toBe(false);
+});
+
+test("the daily limit stops the request before it costs anything", async () => {
+  const net = fakeFetch(world({ used: -1 }));
+  const res = await ask().finally(net.restore);
+  expect(res.status).toBe(402);
+  expect(askedGoogle(net.calls)).toBe(false);
+});
+
+for (const [name, newline] of [["CRLF", "\r\n"], ["LF", "\n"]]) {
+  test(`streams the answer and saves its cost when Google sends ${name}`, async () => {
+    const google = () => ({ body: chunk("Hello ", newline) + chunk("wörld", newline) });
+    const net = fakeFetch(world({ google, used: 480 }));
+    const res = await ask();
+    const body = frames(await res.text().finally(net.restore));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-quota-warning")).toBe("low");
+    expect(body.map((f) => f.t ?? "").join("")).toBe("Hello wörld");
+    expect(body.at(-1)).toMatchObject({ done: true, remaining: 20 });
+
+    // 1000 in at $0.30 per million, 200 + 300 thinking out at $2.50 per million.
+    const cost = 0.00155;
+    expect(saved(net.calls)).toEqual([
+      expect.objectContaining({ license_id: "lic_1", status: "ok", input_tokens: 1000, output_tokens: 500, cost_usd: cost }),
+    ]);
+    const usage = net.calls.find((c) => c.url.includes("/rpc/add_usage"))!;
+    expect(JSON.parse(usage.body)).toEqual({ p_license: "lic_1", p_in: 1000, p_out: 500, p_cost: cost });
+  });
+}
+
+test("a screenshot is passed to Google with its type", async () => {
+  const net = fakeFetch(world());
+  await (await ask({ mode: "math", image: "QUJD", mimeType: "image/png" })).text().finally(net.restore);
+  const sent = JSON.parse(net.calls.find((c) => c.url.includes("googleapis.com"))!.body);
+  expect(sent.contents[0].parts).toEqual([{ inlineData: { mimeType: "image/png", data: "QUJD" } }]);
+  expect(saved(net.calls)[0]).toMatchObject({ mode: "math", image_bytes: 3 });
+});
+
+test("a Google error is saved but its details are not shown", async () => {
+  const net = fakeFetch(world({ google: () => ({ status: 500, body: "secret project 12345" }) }));
+  const body = await (await ask()).text().finally(net.restore);
+  expect(frames(body).some((f) => f.e)).toBe(true);
+  expect(body).not.toContain("12345");
+  expect(saved(net.calls)[0]).toMatchObject({ status: "error", error: "google 500" });
+});
+
+test("a reply with no text is an error, not a blank answer", async () => {
+  const blocked = 'data: {"promptFeedback":{"blockReason":"SAFETY"}}\r\n\r\n';
+  const net = fakeFetch(world({ google: () => ({ body: blocked }) }));
+  const body = frames(await (await ask()).text().finally(net.restore));
+  expect(body.some((f) => f.e)).toBe(true);
+  expect(saved(net.calls)[0]).toMatchObject({ status: "error", error: "no text: SAFETY" });
+});
+
+// The stream is cancelled in Node; on Cloudflare only the request's signal reports it.
+for (const how of ["stream", "signal"]) {
+  test(`closing the app mid-answer stops Google and saves the cost so far (${how})`, async () => {
+    let stopped = false;
+    const endless = new ReadableStream({
+      async pull(c) {
+        await new Promise((r) => setTimeout(r, 5));
+        c.enqueue(new TextEncoder().encode(chunk("x")));
+      },
+      cancel: () => void (stopped = true),
+    });
+    const net = fakeFetch(world({ google: () => ({ body: endless }) }));
+    const app = new AbortController();
+    const reader = (await ask(undefined, undefined, app.signal)).body!.getReader();
+    await reader.read();
+    if (how === "stream") await reader.cancel();
+    else app.abort();
+    await expect.poll(() => saved(net.calls)).toEqual([
+      expect.objectContaining({ status: "stopped", input_tokens: 1000, output_tokens: 500 }),
+    ]);
+    net.restore();
+    expect(stopped).toBe(true);
+  });
+}
