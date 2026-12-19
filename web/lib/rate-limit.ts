@@ -7,7 +7,7 @@ type Limiter = { limit(options: { key: string }): Promise<{ success: boolean }> 
 // roughly and per location, so this slows abuse down; it is not an exact cap.
 // Pages leave out `from`; routes pass the request's headers.
 export async function tooMany(
-  name: "CHECKOUT_LIMITER" | "WELCOME_LIMITER",
+  name: "CHECKOUT_LIMITER" | "WELCOME_LIMITER" | "DEVICE_LIMITER",
   from?: Headers
 ): Promise<boolean> {
   let limiter: Limiter | undefined;
